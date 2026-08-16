@@ -128,7 +128,8 @@ footer{text-align:center;color:var(--muted);font-size:.79rem;padding:24px 12px}
     </div>
 
     <div id="pAuto">
-      <div class="sub">Best for product photos on a plain background — white, grey, a sheet, a wall. Works instantly, offline.</div>
+      <div class="sub">Best for <b>product photos on one flat colour</b> — white paper, a plain sheet. Works instantly, offline. <b>For people, hair or a real room, use 🤖 AI instead.</b></div>
+      <div class="warn hide" id="qualityMsg"></div>
       <div class="ctrl">
         <div class="ctrl-h"><span class="ctrl-l">How much to remove</span><span class="ctrl-v" id="tolV">42</span></div>
         <input type="range" id="tol" min="8" max="130" value="42">
@@ -149,8 +150,8 @@ footer{text-align:center;color:var(--muted);font-size:.79rem;padding:24px 12px}
     </div>
 
     <div id="pAI" class="hide">
-      <div class="sub">Uses a real AI model for tricky photos — people, hair, pets, busy backgrounds. Downloads once (about 40MB), then it's cached.</div>
-      <div class="warn" id="aiNote"><b>Heads up:</b> this needs internet the first time. It won't work inside the little preview window — open the live site in a real browser tab.</div>
+      <div class="sub"><b>This is the one for people, hair, pets and real rooms.</b> It uses a proper AI model that understands what a person is, instead of just matching colours.</div>
+      <div class="warn" id="aiNote"><b>First time takes a minute.</b> It downloads a ~40MB model once, then it's saved for next time. Needs internet on the first run, and it must be open in a real browser tab — it won't load inside a small embedded preview.</div>
       <button class="btn btn-grad btn-full" id="aiBtn" data-action="runAI">🤖 Remove background with AI</button>
       <div class="bar hide" id="aiBar"><div class="bar-f" id="aiFill"></div></div>
       <div style="font-size:.78rem;color:var(--muted);margin-top:7px" id="aiMsg"></div>
@@ -328,6 +329,27 @@ function runAuto(){
     add.forEach(k=>m[k]=0);
   }
   mask=m;paint();
+  checkQuality(m,seeds);
+}
+
+/* did Instant mode actually work? if not, say so and point at AI */
+function checkQuality(m,seeds){
+  const box=$("qualityMsg");if(!box)return;
+  let removed=0;for(let k=0,n=W*H;k<n;k++)if(m[k]===0)removed++;
+  const pct=removed/(W*H)*100;
+  // how much do the corner colours vary? big spread = shaded wall = flood fill can't cope
+  let mn=[255,255,255],mx=[0,0,0];
+  seeds.forEach(s=>{for(let c=0;c<3;c++){if(s[c]<mn[c])mn[c]=s[c];if(s[c]>mx[c])mx[c]=s[c]}});
+  const spread=Math.max(mx[0]-mn[0],mx[1]-mn[1],mx[2]-mn[2]);
+  if(spread>70||pct<55){
+    box.classList.remove("hide");
+    box.innerHTML="<b>This photo needs AI mode.</b> Your background isn't one flat colour — it has shading, or it's a real room. Instant mode can't handle that, and no slider will fix it. Tap <b>🤖 AI</b> above and hit the purple button. That's what it's for.";
+  }else if(pct<75){
+    box.classList.remove("hide");
+    box.innerHTML="<b>Try sliding \"How much to remove\" to the right</b> — some background is still there. If that doesn't do it, switch to <b>🤖 AI</b> mode.";
+  }else{
+    box.classList.add("hide");
+  }
 }
 
 /* ===== ENGINE 2: global colour match from taps ===== */
@@ -430,7 +452,17 @@ async function runAI(){
   try{
     if(!aiLib){
       setP(8,"Downloading the AI model (one time, ~40MB)…");
-      aiLib=await import("https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm");
+      const CDNS=[
+        "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm",
+        "https://esm.sh/@imgly/background-removal@1.5.5",
+        "https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm"
+      ];
+      let lastErr=null;
+      for(const url of CDNS){
+        try{aiLib=await import(/* webpackIgnore: true */ url);if(aiLib)break}
+        catch(e){lastErr=e;setP(8,"Trying another source…")}
+      }
+      if(!aiLib)throw lastErr||new Error("no cdn");
     }
     setP(35,"Working on your photo… this can take 10–30 seconds.");
     const blob=await new Promise(res=>srcCanvas.toBlob(res,"image/png"));
@@ -454,8 +486,11 @@ async function runAI(){
   }catch(err){
     bar.classList.add("hide");
     msg.textContent="";
-    toast("AI couldn't load — try Instant or Tap-a-colour instead",4000);
-    $("aiNote").innerHTML="<b>Couldn't load the AI model.</b> That usually means no internet, or you're in the small preview window. Open the live site in a normal browser tab and try again — or just use ⚡ Instant, which always works.";
+    const embedded = window.self!==window.top;
+    toast("AI couldn't load here 😕",4000);
+    $("aiNote").innerHTML = embedded
+      ? "<b>You're in an embedded preview window — that's the problem.</b> The AI model can't load inside one. Open <b>tiffany-cutout.vercel.app</b> directly in Chrome or Safari (or tap the ↗ open-in-new-tab button) and it'll work."
+      : "<b>Couldn't load the AI model.</b> Check your internet connection and try once more — the model is ~40MB. If it still fails, your browser may be blocking it; try Chrome.";
   }
   btn.disabled=false;
 }
